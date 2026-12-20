@@ -76,6 +76,8 @@ Chạy riêng bộ kiểm thử bằng `python -B -m unittest discover -s tests 
 
 ## Kiểm tra và đo
 
+Xem [bộ nghiệm thu của Trung Nghĩa](fixtures/README.md) để chạy 5 ca bằng `python -B -m fixtures.acceptance` và đọc kết quả HTTP cục bộ tách riêng khỏi log tổng hợp.
+
 ```powershell
 python -B -m unittest discover -s tests -v
 python -B benchmark.py

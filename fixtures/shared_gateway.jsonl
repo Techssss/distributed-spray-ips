@@ -1,0 +1,6 @@
+{"event": "login_failed", "timestamp": "2026-11-25T15:00:00.000Z", "ip": "192.0.2.20", "account": "user01", "surface": "web"}
+{"event": "login_failed", "timestamp": "2026-11-25T15:00:01.000Z", "ip": "192.0.2.20", "account": "user02", "surface": "api"}
+{"event": "login_failed", "timestamp": "2026-11-25T15:00:02.000Z", "ip": "192.0.2.20", "account": "user03", "surface": "web"}
+{"event": "login_failed", "timestamp": "2026-11-25T15:00:03.000Z", "ip": "192.0.2.20", "account": "user04", "surface": "api"}
+{"event": "login_failed", "timestamp": "2026-11-25T15:00:04.000Z", "ip": "192.0.2.20", "account": "user05", "surface": "web"}
+{"event": "login_failed", "timestamp": "2026-11-25T15:00:05.000Z", "ip": "192.0.2.20", "account": "user06", "surface": "api"}
