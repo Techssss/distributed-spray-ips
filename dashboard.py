@@ -1,12 +1,14 @@
 import argparse
 import json
-import sys
+import time
+from collections import deque
+from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 
-from replay import ACCOUNTS, PROBE_IP, SOURCES, TRACES, run_replay
-from server import TARGET
+from replay import PROBE_IP, TRACES, run_replay
+from server import TARGET, configured_lab, make_server
 
 
 UI = Path(__file__).resolve().parent / 'ui'
@@ -15,6 +17,31 @@ ASSETS = {
     '/dashboard.css': ('dashboard.css', 'text/css; charset=utf-8'),
     '/dashboard.js': ('dashboard.js', 'text/javascript; charset=utf-8'),
 }
+
+
+class Monitor:
+    """Invoked under the Lab lock. Keep only display fields and bounded history."""
+
+    def __init__(self):
+        self.events = deque(maxlen=1024)
+
+    def record(self, event):
+        fields = ('event', 'timestamp', 'account', 'ip', 'surface', 'reason', 'method')
+        self.events.append({key: event[key] for key in fields if key in event})
+
+    def snapshot(self, lab):
+        with lab.lock:
+            signals = lab.detector.signals()
+            now = time.time()
+            recent = [e for e in self.events if e['timestamp'] > now - lab.detector.window]
+            return {
+                'now': now, 'window': lab.detector.window, 'events': recent,
+                'truncated': len(recent) == self.events.maxlen,
+                'failures': [asdict(f) for f in lab.detector.failures],
+                'ip_alert': bool(signals['ip_threshold']),
+                'account_alert': bool(signals['account_threshold']),
+                'campaigns': [asdict(c) for c in signals['campaigns']],
+            }
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -34,9 +61,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.respond(status, 'application/json', json.dumps(data).encode('utf-8'))
 
     def do_GET(self):
+        if self.path == '/api/live':
+            if self.server.lab is None:
+                return self.json_response(404, {'error': 'live_disabled'})
+            port = self.server.server_port
+            if self.headers.get('Host') not in (f'localhost:{port}', f'127.0.0.1:{port}') or (
+                    self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin'):
+                return self.json_response(403, {'error': 'forbidden'})
+            return self.json_response(200, self.server.monitor.snapshot(self.server.lab))
         if self.path == '/api/config':
             return self.json_response(200, {
-                'sources': SOURCES, 'accounts': ACCOUNTS, 'probe_ip': PROBE_IP, 'probe_account': TARGET,
+                'live_port': self.server.live_port, 'probe_ip': PROBE_IP, 'probe_account': TARGET,
                 'attempts': {name: len(attempts) for name, attempts in TRACES.items()},
             })
         if self.path not in ASSETS:
@@ -83,14 +118,37 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.server.run_lock.release()
 
 
+def make_dashboard(port=0, lab=None, monitor=None, live_port=None):
+    server = ThreadingHTTPServer(('127.0.0.1', port), DashboardHandler)
+    server.run_lock = Lock()
+    server.lab = lab
+    server.monitor = monitor
+    server.live_port = live_port
+    return server
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Local IPS lab dashboard')
     parser.add_argument('--port', type=int, default=8080)
+    parser.add_argument('--live-port', type=int, help='Start a local Web/API server with IPS enabled')
     args = parser.parse_args()
-    with ThreadingHTTPServer(('127.0.0.1', args.port), DashboardHandler) as server:
-        server.run_lock = Lock()
+    monitor = Monitor()
+    try:
+        lab = configured_lab(True, monitor.record) if args.live_port is not None else None
+    except ValueError as exc:
+        parser.error(str(exc))
+    with make_dashboard(args.port, lab, monitor) as server:
+        portal = make_server(lab, args.live_port) if lab else None
+        if portal:
+            server.live_port = portal.server_port
+            Thread(target=portal.serve_forever, daemon=True).start()
+            print(f'Web/API: http://127.0.0.1:{portal.server_port}', flush=True)
         print(f'IPS Lab: http://127.0.0.1:{server.server_port}', flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
-            sys.exit(0)
+            pass
+        finally:
+            if portal:
+                portal.shutdown()
+                portal.server_close()

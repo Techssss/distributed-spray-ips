@@ -14,6 +14,32 @@ python -B dashboard.py --port 8080
 
 Mở [dashboard](http://127.0.0.1:8080). Chọn **Spray phân tán**, bấm **Phát lại log**, rồi đổi công tắc IPS và phát lại để so sánh. Chọn **Đối chứng ít trùng mục tiêu** để kiểm tra đồ thị trên dữ liệu có cùng tổng số lượt sai theo IP và tài khoản. Ca một IP dùng để kiểm tra các bộ đếm ngưỡng.
 
+## Giám sát Web/API trực tiếp
+
+Để chạy cả hai cổng trong cùng tiến trình, đặt `IPS_LAB_PASSWORD` (12–256 ký tự, chỉ dùng cho lab) và tùy chọn `IPS_LAB_TOTP_SECRET` theo hướng dẫn bên dưới. Chạy lệnh sau thay cho hai máy chủ riêng.
+
+```powershell
+python -B dashboard.py --port 8080 --live-port 8000
+```
+
+Mở [dashboard](http://127.0.0.1:8080), chọn **Trực tiếp** rồi **Mở cổng đăng nhập**. Máy chủ chỉ lắng nghe trên loopback và luôn bật IPS cho luồng trực tiếp. Dashboard đọc trạng thái mỗi giây, hiển thị 60 giây gần nhất, tối đa 1.024 sự kiện và 512 lần sai cho đồ thị. Tổng lượt đăng nhập đếm mỗi lần kiểm tra mật khẩu một lần, kể cả khi cần thêm TOTP. Dữ liệu chỉ nằm trong bộ nhớ. Những người có quyền truy cập máy cục bộ cũng có thể xem nhật ký trên dashboard.
+
+**Log mẫu** dùng một Lab riêng mỗi lần phát lại. Công tắc IPS chỉ tác động lên bản phát lại. Số lượt đăng nhập ở đây gồm các dòng JSONL và hai lần kiểm tra chính sách từ Web và API. Biểu đồ lượt sai và bảng bên dưới chỉ đếm các dòng JSONL. Một máy dùng loopback chỉ tạo một IP nguồn, nên dùng log mẫu để trình bày cụm nhiều IP. Bản Docker hiện chỉ chạy cổng Web/API độc lập.
+
+## Cách đọc cảnh báo
+
+Hai IP được nối trong đồ thị chiếu nếu cùng nhắm ít nhất hai tài khoản phân biệt. Một thành phần liên thông phải có ít nhất ba IP và ba tài khoản được ít nhất hai IP trong cụm cùng nhắm tới. Chỉ các tài khoản đó cần TOTP khi đăng nhập đúng mật khẩu. Hai bộ đếm ngưỡng 5 dùng để đối chiếu.
+
+Điểm xếp hạng do nhóm đặt thử, chưa hiệu chỉnh theo dữ liệu thực. Mỗi IP và mỗi tài khoản rủi ro đóng góp 8 điểm, tối đa 40 điểm mỗi nhóm. Mỗi cặp IP có liên kết thêm 2 điểm, tối đa 10. Cụm xuất hiện trên cả Web và API được thêm 10 điểm. Điểm tối đa là 100, không biểu thị xác suất và không quyết định cấp phiên.
+
+| Log JSONL | Lượt sai | Đếm IP / tài khoản | Đồ thị khi bật IPS | Truy cập hồ sơ trước TOTP |
+| --- | ---: | --- | --- | --- |
+| distributed_spray | 21 | Không / Không | Lượt 8, +1,75 giây mô phỏng | 401 |
+| control_disjoint | 21 | Không / Không | Không phát hiện cụm | 200 |
+| single_source | 6 | Có / Có | Không phát hiện cụm | 200 |
+
+## Chạy riêng Web/API
+
 Để mở cổng Web/API riêng, dùng PowerShell khác. Thay mật khẩu ví dụ bằng mật khẩu dành riêng cho lab.
 
 ```powershell

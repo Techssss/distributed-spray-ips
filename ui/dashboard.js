@@ -7,7 +7,7 @@ const edges = byId('edges');
 const descriptions = {
   spray: 'Log mẫu Web và API có 7 IP. Mỗi IP và mỗi tài khoản có 3 lượt sai.',
   control: 'Cùng số lượt sai như ca spray. Mỗi cặp IP chỉ trùng một tài khoản.',
-  single: 'Log mẫu có 5 lần sai từ một IP trên cùng một tài khoản.',
+  single: 'Log mẫu có 6 lần sai qua Web và API từ một IP trên cùng một tài khoản.',
 };
 const surfaceLabel = { web: 'Web', api: 'API' };
 const timeFormat = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
@@ -17,6 +17,62 @@ let filter;
 let attempts = [];
 let campaigns = [];
 let lastResult;
+let live = false;
+let generation = 0;
+let timer;
+let audit = [];
+let mfaCount = 0;
+let probes = 0;
+const labels = {
+  login_failed: 'Sai thông tin · 401', campaign_detected: 'Phát hiện cụm',
+  mfa_required: 'Yêu cầu TOTP', otp_verified: 'TOTP hợp lệ', otp_denied: 'Từ chối TOTP',
+  session_issued: 'Cấp phiên', session_expired: 'Phiên hết hạn', session_revoked: 'Đăng xuất',
+};
+
+function syncNodes(field, id, names) {
+  const nodes = nodeButtons[field];
+  const group = byId(id);
+  if (nodes.size === names.length && names.every(name => nodes.has(name))) return;
+  nodes.clear();
+  group.replaceChildren();
+  group.style.setProperty('--rows', Math.max(1, names.length));
+  addNodes(group, field, names);
+}
+
+function overview() {
+  const logins = audit.filter(e => ['login_failed', 'mfa_required'].includes(e.event)
+    || (e.event === 'session_issued' && e.method === 'password'));
+  byId('total').textContent = live ? logins.length : attempts.length + probes;
+  byId('failed').textContent = live ? logins.filter(e => e.event === 'login_failed').length : attempts.length;
+  byId('clusters').textContent = campaigns.length;
+  byId('at-risk').textContent = new Set(campaigns.flatMap(c => c.targets)).size;
+  byId('mfa').textContent = mfaCount;
+  const detail = byId('details');
+  detail.replaceChildren();
+  for (const c of campaigns) {
+    const row = element('div', 'finding');
+    const text = element('div', '', c.reason);
+    text.append(element('p', '', 'Tài khoản rủi ro · ' + c.targets.join(', ')));
+    row.append(element('strong', '', 'Rủi ro ' + c.risk_score + '/100'), text);
+    detail.append(row);
+  }
+  const bins = Array(30).fill(0);
+  const step = live ? 2000 : 250;
+  const end = live ? config.now * 1000 : Math.max(7500, (attempts.at(-1)?.ms || 0) + step);
+  for (const e of (live ? logins : attempts)) {
+    const t = live ? e.timestamp * 1000 : e.ms;
+    const i = 29 - Math.max(0, Math.ceil((end - t) / step) - 1);
+    if (i >= 0) bins[i]++;
+  }
+  byId('traffic-label').textContent = live ? 'Đăng nhập · 60 giây qua' : 'Lượt sai · mỗi cột 0,25 giây';
+  const peak = Math.max(...bins, 1);
+  byId('traffic').replaceChildren(...bins.map((n, i) => {
+    const bar = element('i', n ? '' : 'empty');
+    bar.style.height = (n / peak * 100) + '%';
+    bar.title = (live ? (30-i)*2 + ' giây trước' : '+' + (end - (30-i)*step)/1000 + ' s') + ' · ' + n + ' lượt';
+    return bar;
+  }));
+}
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -41,6 +97,7 @@ function addNodes(group, field, names) {
     const button = element('button', 'node');
     const count = element('span', 'node-count', '0');
     button.type = 'button';
+    button.title = name;
     button.append(element('span', '', name), count);
     button.addEventListener('click', () => {
       filter = filter?.field === field && filter.name === name ? undefined : { field, name };
@@ -69,6 +126,12 @@ function renderGraph() {
     }
     unique.set(`${event.ip}/${event.account}/${event.surface}`, event);
   }
+  for (const [field, key, id] of [['ip','sources','source-nodes'], ['account','accounts','account-nodes']]) {
+    config[key] = [...counts[field].keys()].sort();
+    syncNodes(field, id, config[key]);
+  }
+  if (filter && !nodeButtons[filter.field].has(filter.name)) filter = undefined;
+  overview();
   const involved = {
     ip: new Set(campaigns.flatMap((campaign) => campaign.sources)),
     account: new Set(campaigns.flatMap((campaign) => campaign.targets)),
@@ -86,8 +149,8 @@ function renderGraph() {
 
   const paths = document.createDocumentFragment();
   for (const event of unique.values()) {
-    const start = config.sources.indexOf(event.ip) * 100 + 50;
-    const end = config.accounts.indexOf(event.account) * 100 + 50;
+    const start = (config.sources.indexOf(event.ip) + 0.5) * 700 / config.sources.length;
+    const end = (config.accounts.indexOf(event.account) + 0.5) * 700 / config.accounts.length;
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('d', `M 0 ${start} C 415 ${start}, 585 ${end}, 1000 ${end}`);
     path.classList.add('edge', event.surface);
@@ -102,8 +165,9 @@ function renderGraph() {
 }
 
 function renderLog() {
-  const filtered = attempts.filter(matchesFilter);
-  byId('event-count').textContent = filter ? `${filtered.length}/${attempts.length} lượt sai` : `${attempts.length} lượt sai`;
+  const all = live ? audit : attempts;
+  const filtered = all.filter(matchesFilter);
+  byId('event-count').textContent = (filter ? filtered.length + '/' : '') + all.length + ' sự kiện';
   if (!filtered.length) {
     const cell = element('td', 'empty-row', filter ? 'Chưa có lượt sai cho mục đang lọc.' : 'Chưa có lượt đăng nhập nào.');
     cell.colSpan = 6;
@@ -115,7 +179,9 @@ function renderLog() {
   const rows = document.createDocumentFragment();
   for (const event of filtered.reverse()) {
     const row = element('tr', inCampaign(event) ? 'alert-row' : '');
-    const values = [event.index, `+${timeFormat.format(event.ms / 1000)} s`, event.ip, event.account, surfaceLabel[event.surface], 'HTTP 401'];
+    const values = live ? [event.index, new Date(event.timestamp * 1000).toLocaleTimeString('vi-VN'),
+      event.ip || '—', event.account || '—', surfaceLabel[event.surface] || '—',
+      (labels[event.event] || event.event) + (event.reason ? ' · ' + event.reason : '')] : [event.index, `+${timeFormat.format(event.ms / 1000)} s`, event.ip, event.account, surfaceLabel[event.surface], 'HTTP 401'];
     for (const value of values) row.append(element('td', '', value));
     rows.append(row);
   }
@@ -147,6 +213,9 @@ function readEvent(event, options) {
       setStatus(`Đang phát lại · ${event.index}/${config.attempts[options.scenario]} lượt sai`, 'running');
       break;
     case 'login':
+      probes++;
+      if (event.status === 202) mfaCount++;
+      overview();
       setStatus('Đang kiểm tra đăng nhập từ IP mới…', 'running');
       receipt(`${surfaceLabel[event.surface]} · ${event.status === 202 ? 'Yêu cầu TOTP' : 'Đã cấp phiên'}`, event.status);
       break;
@@ -190,6 +259,9 @@ async function streamScenario(options) {
         if (!line) continue;
         const event = JSON.parse(line);
         readEvent(event, options);
+        if (event.type === 'attempt' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          await new Promise(resolve => setTimeout(resolve, 85));
+        }
         if (event.type === 'done') finished = true;
       }
     }
@@ -201,11 +273,13 @@ async function streamScenario(options) {
 
 byId('controls').addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (!config || runButton.disabled) return;
+  if (!config || live || runButton.disabled) return;
   const options = { scenario: scenario.value, enforce: enforce.checked };
-  for (const control of [runButton, scenario, enforce]) control.disabled = true;
+  for (const control of [runButton, scenario, enforce, byId('live')]) control.disabled = true;
   byId('run-label').textContent = 'Đang chạy…';
   setStatus('Đang chuẩn bị dữ liệu mẫu…', 'running');
+  mfaCount = 0;
+  probes = 0;
   attempts = [];
   campaigns = [];
   filter = undefined;
@@ -221,7 +295,7 @@ byId('controls').addEventListener('submit', async (event) => {
   } catch (error) {
     setStatus(error.message, 'error');
   } finally {
-    for (const control of [runButton, scenario, enforce]) control.disabled = false;
+    for (const control of [runButton, scenario, enforce, byId('live')]) control.disabled = false;
     byId('run-label').textContent = 'Phát lại log';
   }
 });
@@ -242,18 +316,88 @@ byId('clear-filter').addEventListener('click', () => {
   button.focus();
 });
 
+async function poll(version) {
+  try {
+    const response = await fetch('/api/live', {signal: AbortSignal.timeout(5000)});
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (version !== generation) return;
+    config.now = data.now;
+    audit = data.events.map((e, i) => ({...e, index: i + 1}));
+    attempts = data.failures;
+    campaigns = data.campaigns;
+    mfaCount = audit.filter(e => e.event === 'mfa_required').length;
+    renderGraph();
+    renderLog();
+    for (const [id, alert] of [['ip-result',data.ip_alert], ['account-result',data.account_alert]]) {
+      setSignal(id, alert ? 'Cảnh báo' : 'Dưới ngưỡng', alert ? 'alert' : '');
+    }
+    setSignal('graph-result', campaigns.length ? 'Phát hiện cụm' : 'Chưa thấy cụm', campaigns.length ? 'alert' : '');
+    const list = byId('session-list');
+    list.replaceChildren();
+    for (const e of audit.filter(e => !['login_failed','campaign_detected'].includes(e.event)).slice(-6).reverse()) {
+      const li = element('li');
+      li.append(element('span', '', e.account || '—'), element('span', 'signal', labels[e.event] || e.event));
+      list.append(li);
+    }
+    if (!list.children.length) list.append(element('li', 'session-empty', 'Chưa có quyết định cấp phiên.'));
+    const limit = data.truncated || attempts.length >= 512 ? ' · Đã chạm giới hạn bộ nhớ log' : '';
+    setStatus('Cập nhật lúc ' + new Date(data.now * 1000).toLocaleTimeString('vi-VN') + limit);
+  } catch {
+    if (version === generation) setStatus('Mất kết nối. Dữ liệu có thể đã cũ, đang thử lại…', 'error');
+  }
+  if (version === generation) timer = setTimeout(() => poll(version), 1000);
+}
+
+function selectMode(value) {
+  if (value === live || !config) return;
+  live = value;
+  generation++;
+  clearTimeout(timer);
+  byId('sample').setAttribute('aria-pressed', !live);
+  byId('live').setAttribute('aria-pressed', live);
+  byId('controls').hidden = live;
+  byId('livebar').hidden = !live;
+  byId('footer').textContent = live ? 'Sự kiện Web/API cục bộ · Nhóm 6' : 'Log tổng hợp · Thời gian mô phỏng · Nhóm 6';
+  byId('graph-empty').textContent = live ? 'Chưa có lượt sai trong cửa sổ hiện tại.' : 'Phát lại log để xem các kết nối.';
+  byId('probe').hidden = live;
+  byId('recent').hidden = !live;
+  byId('session-list').replaceChildren();
+  filter = lastResult = undefined;
+  attempts = [];
+  campaigns = [];
+  audit = [];
+  mfaCount = 0;
+  probes = 0;
+  renderGraph();
+  renderLog();
+  for (const key of ['ip','account','graph']) setSignal(key + '-result', 'Chờ dữ liệu');
+  if (!live) return byId('controls').requestSubmit();
+  byId('portal-link').hidden = !config.live_port;
+  if (!config.live_port) {
+    byId('live-info').textContent = 'Đặt IPS_LAB_PASSWORD rồi chạy python dashboard.py --live-port 8000';
+    return setStatus('Chế độ trực tiếp chưa được khởi động.');
+  }
+  byId('live-info').textContent = 'Cửa sổ 60 giây · Cập nhật mỗi giây';
+  byId('portal-link').href = 'http://127.0.0.1:' + config.live_port + '/';
+  setStatus('Đang kết nối Web/API…');
+  poll(generation);
+}
+
+byId('sample').onclick = () => selectMode(false);
+byId('live').onclick = () => selectMode(true);
+
 async function initialize() {
   try {
     const response = await fetch('/api/config');
     if (!response.ok) throw new Error();
     config = await response.json();
-    addNodes(byId('source-nodes'), 'ip', config.sources);
-    addNodes(byId('account-nodes'), 'account', config.accounts);
     byId('probe-account').textContent = config.probe_account;
     byId('probe-ip').textContent = config.probe_ip;
     renderGraph();
     runButton.disabled = false;
-    setStatus('Sẵn sàng phát lại log.');
+    if (config.live_port) selectMode(true);
+    else byId('controls').requestSubmit();
   } catch {
     setStatus('Không kết nối được với lab. Kiểm tra máy chủ rồi tải lại trang.', 'error');
   }

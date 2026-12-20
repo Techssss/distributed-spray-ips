@@ -14,7 +14,7 @@ FIXTURES_DIR = Path(__file__).resolve().parent
 ALLOWED_RECORD_KEYS = {"event", "timestamp", "ip", "account", "surface"}
 
 
-def _parse_iso_ms(ts: str) -> int:
+def parse_iso_ms(ts: str) -> int:
     dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
     return int(dt.timestamp() * 1000)
 
@@ -43,7 +43,7 @@ def replay_fixture(name: str, *, window: int = 60, threshold: int = 5) -> dict[s
     if not records:
         raise ValueError(f"Fixture '{name}' is empty")
 
-    base_ms = _parse_iso_ms(records[0]["timestamp"])
+    base_ms = parse_iso_ms(records[0]["timestamp"])
     current_ms = 0
     detector = SprayDetector(window=window, threshold=threshold, clock=lambda: current_ms / 1000.0)
 
@@ -54,7 +54,7 @@ def replay_fixture(name: str, *, window: int = 60, threshold: int = 5) -> dict[s
     latest_signals: dict[str, Any] = {}
 
     for idx, rec in enumerate(records, 1):
-        current_ms = _parse_iso_ms(rec["timestamp"]) - base_ms
+        current_ms = parse_iso_ms(rec["timestamp"]) - base_ms
         detector.record_failure(rec["ip"], rec["account"], rec["surface"])
         latest_signals = detector.signals()
         if latest_signals["ip_threshold"]:

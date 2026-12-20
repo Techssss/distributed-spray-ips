@@ -318,6 +318,20 @@ def make_server(lab, port=0, host='127.0.0.1'):
     return server
 
 
+def configured_lab(enforce, audit):
+    password = os.getenv('IPS_LAB_PASSWORD', '')
+    if not 12 <= len(password) <= 256:
+        raise ValueError('Set IPS_LAB_PASSWORD to a lab password of 12–256 characters')
+    secret = os.getenv('IPS_LAB_TOTP_SECRET', '').strip()
+    try:
+        target_secret = base64.b32decode(secret.upper() + '=' * (-len(secret) % 8)) if secret else None
+    except (ValueError, binascii.Error):
+        raise ValueError('IPS_LAB_TOTP_SECRET must be a Base32 key')
+    if target_secret is not None and len(target_secret) < 16:
+        raise ValueError('IPS_LAB_TOTP_SECRET must encode at least 16 bytes')
+    return Lab(password=password, enforce=enforce, target_totp_secret=target_secret, audit=audit)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Local authentication lab')
     parser.add_argument('--host', default='127.0.0.1')
@@ -326,18 +340,10 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.ips not in ('on', 'off'):
         parser.error('IPS_LAB_MODE must be on or off')
-    password = os.getenv('IPS_LAB_PASSWORD', '')
-    if not 12 <= len(password) <= 256:
-        parser.error('Set IPS_LAB_PASSWORD to a lab password of 12–256 characters')
-    secret = os.getenv('IPS_LAB_TOTP_SECRET', '').strip()
     try:
-        target_secret = base64.b32decode(secret.upper() + '=' * (-len(secret) % 8)) if secret else None
-    except (ValueError, binascii.Error):
-        parser.error('IPS_LAB_TOTP_SECRET must be a Base32 key')
-    if target_secret is not None and len(target_secret) < 16:
-        parser.error('IPS_LAB_TOTP_SECRET must encode at least 16 bytes')
-    lab = Lab(password=password, enforce=args.ips == 'on', target_totp_secret=target_secret,
-              audit=lambda event: print(json.dumps(event), flush=True))
+        lab = configured_lab(args.ips == 'on', lambda event: print(json.dumps(event), flush=True))
+    except ValueError as exc:
+        parser.error(str(exc))
     with make_server(lab, args.port, args.host) as server:
         print(f'Listening on http://{args.host}:{server.server_port} (IPS {args.ips})', flush=True)
         try:
