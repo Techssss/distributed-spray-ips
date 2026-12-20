@@ -1,3 +1,4 @@
+const staticDemo = document.documentElement.dataset.demo === 'static';
 const byId = (id) => document.getElementById(id);
 const scenario = byId('scenario');
 const enforce = byId('enforce');
@@ -239,7 +240,9 @@ function readEvent(event, options) {
 }
 
 async function streamScenario(options) {
-  const response = await fetch('/api/run', {
+  const response = staticDemo
+    ? await fetch('/' + options.scenario + '-' + (options.enforce ? 'on' : 'off') + '.ndjson')
+    : await fetch('/api/run', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options),
   });
   if (response.status === 409) throw new Error('Lab đang chạy ở một tab khác. Đợi lượt đó kết thúc rồi thử lại.');
@@ -350,7 +353,7 @@ async function poll(version) {
 }
 
 function selectMode(value) {
-  if (value === live || !config) return;
+  if (staticDemo || value === live || !config) return;
   live = value;
   generation++;
   clearTimeout(timer);
@@ -389,7 +392,7 @@ byId('live').onclick = () => selectMode(true);
 
 async function initialize() {
   try {
-    const response = await fetch('/api/config');
+    const response = await fetch(staticDemo ? '/config.json' : '/api/config');
     if (!response.ok) throw new Error();
     config = await response.json();
     byId('probe-account').textContent = config.probe_account;
