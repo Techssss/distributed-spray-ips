@@ -20,6 +20,9 @@ from portal import page, UI
 
 
 TARGET = 'user01'
+CHALLENGE_TTL = 90
+SESSION_TTL = 300
+OTP_PERIOD = 30
 LOGIN_SURFACES = {'/web/login': 'web', '/api/login': 'api'}
 
 
@@ -51,6 +54,7 @@ class Account:
 class Challenge:
     account: str
     ip: str
+    surface: str
     expires_at: float
     remaining_attempts: int = 3
 
@@ -93,50 +97,66 @@ class Lab:
             for campaign in campaigns:
                 if username in campaign.targets:
                     challenge_id = secrets.token_urlsafe(24)
-                    self.challenges[challenge_id] = Challenge(username, ip, now + 90)
+                    self.challenges[challenge_id] = Challenge(username, ip, surface, now + CHALLENGE_TTL)
                     self._emit('mfa_required', ip=ip, account=username, surface=surface,
                                campaign=asdict(campaign))
-                    return 202, {'status': 'mfa_required', 'challenge_id': challenge_id}
+                    return 202, {'status': 'mfa_required', 'challenge_id': challenge_id,
+                                 'expires_in': CHALLENGE_TTL}
 
-            return self._new_session(username, now)
+            return self._new_session(username, now, ip, surface, 'password')
 
-    def verify_otp(self, ip, challenge_id, code):
-        if not isinstance(challenge_id, str) or not isinstance(code, str) or not re.fullmatch(r'[0-9]{6}', code):
-            return 400, {'status': 'invalid_request'}
-
+    def verify_otp(self, ip, challenge_id, code, *, surface='api'):
         with self.lock:
             now = time.monotonic()
+            challenge = self.challenges.get(challenge_id) if isinstance(challenge_id, str) else None
             self._expire_tokens(now)
-            challenge = self.challenges.get(challenge_id)
-            if challenge is None or challenge.ip != ip:
-                return 401, {'status': 'invalid_challenge'}
+
+            def deny(reason, status='invalid_challenge', http=401, **extra):
+                self._emit('otp_denied', ip=ip, surface=surface, reason=reason,
+                           account=challenge.account if challenge else None, **extra)
+                return http, {'status': status, **extra}
+
+            if not isinstance(challenge_id, str) or not isinstance(code, str) or not re.fullmatch(r'[0-9]{6}', code):
+                return deny('invalid_request', 'invalid_request', 400)
+            if challenge is None:
+                return deny('unknown_challenge')
+            if challenge.expires_at <= now:
+                return deny('expired_challenge')
+            if challenge.ip != ip or challenge.surface != surface:
+                return deny('context_mismatch')
 
             failures = self.otp_failures[challenge.account]
             while failures and failures[0] <= now - 60:
                 failures.popleft()
             if len(failures) >= 5:
-                return 429, {'status': 'otp_rate_limited'}
+                return deny('rate_limit', 'otp_rate_limited', 429)
 
             account = self.users[challenge.account]
-            current_counter = int(time.time()) // 30
-            # Allow the prior period for a code submitted at the time boundary.
+            current_counter = int(time.time()) // OTP_PERIOD
+            # Allow the previous period for submissions near a time boundary.
+            reason = 'invalid_code'
             for counter in (current_counter, current_counter - 1):
-                if counter > account.last_used_counter and hmac.compare_digest(code, totp_code(account.totp_secret, counter)):
-                    account.last_used_counter = counter
-                    del self.challenges[challenge_id]
-                    return self._new_session(challenge.account, now)
+                if not hmac.compare_digest(code, totp_code(account.totp_secret, counter)):
+                    continue
+                if counter <= account.last_used_counter:
+                    reason = 'replayed_code'
+                    break
+                account.last_used_counter = counter
+                del self.challenges[challenge_id]
+                self._emit('otp_verified', ip=ip, account=challenge.account, surface=surface)
+                return self._new_session(challenge.account, now, ip, surface, 'totp')
 
             failures.append(now)
             challenge.remaining_attempts -= 1
             if challenge.remaining_attempts == 0:
                 del self.challenges[challenge_id]
-            return 401, {'status': 'invalid_otp'}
+            return deny(reason, 'invalid_otp', remaining_attempts=challenge.remaining_attempts)
 
-    def _new_session(self, username, now):
+    def _new_session(self, username, now, ip, surface, method):
         token = secrets.token_urlsafe(32)
-        self.sessions[token] = (username, now + 300)
-        self._emit('session_issued', account=username)
-        return 200, {'status': 'authenticated', 'session_token': token}
+        self.sessions[token] = (username, now + SESSION_TTL)
+        self._emit('session_issued', account=username, ip=ip, surface=surface, method=method)
+        return 200, {'status': 'authenticated', 'session_token': token, 'expires_in': SESSION_TTL}
 
     def _check_campaigns(self):
         campaigns = self.detector.signals()['campaigns']
@@ -151,7 +171,10 @@ class Lab:
 
     def _expire_tokens(self, now):
         self.challenges = {key: item for key, item in self.challenges.items() if item.expires_at > now}
-        self.sessions = {key: item for key, item in self.sessions.items() if item[1] > now}
+        for token, (username, expiry) in list(self.sessions.items()):
+            if expiry <= now:
+                del self.sessions[token]
+                self._emit('session_expired', account=username)
 
     def session_account(self, token):
         with self.lock:
@@ -161,7 +184,10 @@ class Lab:
 
     def end_session(self, token):
         with self.lock:
-            self.sessions.pop(token, None)
+            self._expire_tokens(time.monotonic())
+            session = self.sessions.pop(token, None)
+            if session:
+                self._emit('session_revoked', account=session[0])
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -191,6 +217,9 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {'status': 'not_found'})
 
     def do_POST(self):
+        if self.path == '/api/logout':
+            self.server.lab.end_session(self.session_token())
+            return self.reply(200, {'status': 'logged_out'})
         if self.path == '/web/logout':
             self.server.lab.end_session(self.session_token(allow_cookie=True))
             return self.redirect('/', self.session_cookie('', max_age=0))
@@ -223,7 +252,8 @@ class Handler(BaseHTTPRequestHandler):
         if surface is not None:
             result = self.server.lab.login(ip, surface, fields.get('username'), fields.get('password'))
         else:
-            result = self.server.lab.verify_otp(ip, fields.get('challenge_id'), fields.get('code'))
+            result = self.server.lab.verify_otp(ip, fields.get('challenge_id'), fields.get('code'),
+                                                surface='web' if web_form else 'api')
         if browser:
             status, data = result
             if status == 200:
@@ -231,8 +261,11 @@ class Handler(BaseHTTPRequestHandler):
             if status == 202:
                 return self.html(202, 'otp', challenge_id=data['challenge_id'])
             if data['status'] == 'invalid_otp':
-                return self.html(status, 'otp', challenge_id=fields.get('challenge_id', ''),
-                                 error='Mã chưa đúng. Thử mã hiện tại trong ứng dụng Authenticator.')
+                remaining = data['remaining_attempts']
+                if not remaining:
+                    return self.html(status, 'login', error='Đã hết lượt nhập mã. Hãy đăng nhập lại.')
+                return self.html(status, 'otp', challenge_id=fields['challenge_id'],
+                                 error=f'Mã không hợp lệ. Bạn còn {remaining} lượt thử.')
             errors = {
                 'invalid_credentials': 'Tên tài khoản hoặc mật khẩu chưa đúng.',
                 'invalid_challenge': 'Phiên xác thực đã hết hạn. Hãy đăng nhập lại.',
@@ -253,7 +286,7 @@ class Handler(BaseHTTPRequestHandler):
                 return None
         return None
 
-    def session_cookie(self, token, max_age=300):
+    def session_cookie(self, token, max_age=SESSION_TTL):
         return f'lab_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}'
 
     def redirect(self, location, cookie):

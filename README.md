@@ -32,6 +32,22 @@ docker build -t ips-final-project .
 docker run --rm -p 127.0.0.1:8000:8000 -e IPS_LAB_PASSWORD -e IPS_LAB_TOTP_SECRET ips-final-project --ips on
 ```
 
+## Chính sách TOTP và phiên
+
+Khi IPS phát hiện tài khoản thuộc cụm rủi ro và mật khẩu đúng, máy chủ trả HTTP 202. Trình duyệt nhận biểu mẫu xác thực. API nhận `challenge_id` và `expires_in` tính bằng giây. Yêu cầu xác thực có hiệu lực 90 giây, chỉ dùng được từ cùng IP và cùng kênh. Chưa có phiên ở bước này.
+
+| Kênh | Xác minh | Phiên sau khi xác minh | Đăng xuất |
+| --- | --- | --- | --- |
+| Web | Form `POST /web/otp` | Cookie HttpOnly, chuyển đến `/profile` | `POST /web/logout` |
+| API | JSON `POST /auth/otp` với `challenge_id` và `code` dạng chuỗi | Dùng `session_token` làm Bearer token cho `/api/me` | `POST /api/logout` với Bearer token |
+
+- Authenticator dùng SHA-1, 6 chữ số và chu kỳ 30 giây. Máy chủ chấp nhận chu kỳ hiện tại hoặc liền trước. Sau khi dùng thành công, chu kỳ đó và các chu kỳ cũ hơn đều bị từ chối trên cả hai kênh.
+- Ba lần sai mã 6 số sẽ hủy yêu cầu. Sau 5 lần sai trong 60 giây trên cùng tài khoản, máy chủ trả 429 cho đến khi số lần sai trong cửa sổ giảm xuống dưới 5.
+- Phiên hết hạn sau 300 giây hoặc khi đăng xuất. Máy chủ ghi `otp_denied` kèm `reason`, `otp_verified`, `session_issued`, `session_revoked` và `session_expired`. Sự kiện hết hạn phiên được ghi khi máy chủ dọn phiên ở yêu cầu tiếp theo có kiểm tra thời hạn.
+- Lab chạy một tiến trình. Khởi động lại sẽ xóa phiên, bộ đếm chống dùng lại mã và giới hạn số lần sai. Nếu chưa đặt `IPS_LAB_TOTP_SECRET`, máy chủ tạo khóa ngẫu nhiên trong bộ nhớ. Cần đặt khóa trước khi chạy để dùng Authenticator cá nhân.
+
+Chạy riêng bộ kiểm thử bằng `python -B -m unittest discover -s tests -p test_totp_policy.py -v`. Các ca HTTP dùng máy chủ loopback, nạp sự kiện tổng hợp vào detector và cố định thời gian để kiểm tra biên hết hạn.
+
 ## Kiểm tra và đo
 
 ```powershell
