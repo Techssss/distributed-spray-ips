@@ -10,6 +10,8 @@ FIXTURE_NAMES = {
     'spray': 'distributed_spray',
     'control': 'control_disjoint',
     'single': 'single_source',
+    'gateway': 'shared_gateway',
+    'workstations': 'shared_workstations',
 }
 TRACES = {key: load_fixture(name) for key, name in FIXTURE_NAMES.items()}
 PROBE_IP = '192.0.2.50'

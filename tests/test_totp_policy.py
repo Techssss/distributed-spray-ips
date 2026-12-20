@@ -124,7 +124,8 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(self.request('/profile', headers=headers)[0], 200)
         self.assertEqual(self.request('/web/logout', {}, web=True, headers=headers)[0], 303)
         self.assertEqual(self.request('/profile', headers=headers)[0], 401)
-        self.assertEqual(self.events[-1]['event'], 'session_revoked')
+        self.assertEqual([e['event'] for e in self.events[-3:]],
+                         ['profile_allowed', 'session_revoked', 'profile_denied'])
 
     def test_api_token_and_logout(self):
         self.start_http()

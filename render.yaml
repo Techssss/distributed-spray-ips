@@ -2,7 +2,7 @@ services:
   - type: web
     name: ips-lab-nhom-6
     runtime: static
-    branch: feature/render-demo
+    branch: main
     buildCommand: python3 -B build_demo.py
     staticPublishPath: ./dist
     headers:

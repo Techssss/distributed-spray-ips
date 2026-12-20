@@ -23,6 +23,13 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(summarize('single', True)['ip_alert'])
 
 
+    def test_shared_devices_and_gateway(self):
+        for key, expected in [('workstations', (False, 202)), ('gateway', (True, 200))]:
+            result = summarize(key, True)
+            self.assertEqual((result['ip_alert'], result['login_status']['web']), expected)
+            self.assertEqual(result['login_status']['api'], expected[1])
+
+
 class HttpPolicyTests(unittest.TestCase):
     def setUp(self):
         self.password = secrets.token_urlsafe(24)

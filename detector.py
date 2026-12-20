@@ -29,8 +29,8 @@ class SprayDetector:
         self.clock = clock
         self.failures = deque(maxlen=512)
 
-    def record_failure(self, ip, account, surface):
-        self.failures.append(Failure(ip, account, surface, self.clock()))
+    def record_failure(self, ip, account, surface, *, at=None):
+        self.failures.append(Failure(ip, account, surface, self.clock() if at is None else at))
 
     def signals(self):
         cutoff = self.clock() - self.window

@@ -6,6 +6,8 @@ const runButton = byId('run');
 const tableBody = byId('events');
 const edges = byId('edges');
 const descriptions = {
+  gateway: 'Ca hợp lệ · 6 người dùng chung một IP, mỗi người nhập sai một lần.',
+  workstations: 'Ca hợp lệ · 3 tài khoản dùng chung 3 máy. Kiểm tra yêu cầu TOTP nhầm.',
   spray: 'Log mẫu Web và API có 7 IP. Mỗi IP và mỗi tài khoản có 3 lượt sai.',
   control: 'Cùng số lượt sai như ca spray. Mỗi cặp IP chỉ trùng một tài khoản.',
   single: 'Log mẫu có 6 lần sai qua Web và API từ một IP trên cùng một tài khoản.',
@@ -25,6 +27,7 @@ let audit = [];
 let mfaCount = 0;
 let probes = 0;
 const labels = {
+  profile_allowed: 'Mở hồ sơ', profile_denied: 'Từ chối mở hồ sơ',
   login_failed: 'Sai thông tin · 401', campaign_detected: 'Phát hiện cụm',
   mfa_required: 'Yêu cầu TOTP', otp_verified: 'TOTP hợp lệ', otp_denied: 'Từ chối TOTP',
   session_issued: 'Cấp phiên', session_expired: 'Phiên hết hạn', session_revoked: 'Đăng xuất',
@@ -182,7 +185,7 @@ function renderLog() {
     const row = element('tr', inCampaign(event) ? 'alert-row' : '');
     const values = live ? [event.index, new Date(event.timestamp * 1000).toLocaleTimeString('vi-VN'),
       event.ip || '—', event.account || '—', surfaceLabel[event.surface] || '—',
-      (labels[event.event] || event.event) + (event.reason ? ' · ' + event.reason : '')] : [event.index, `+${timeFormat.format(event.ms / 1000)} s`, event.ip, event.account, surfaceLabel[event.surface], 'HTTP 401'];
+      (event.synthetic ? 'Lượt sai · log mẫu' : labels[event.event] || event.event) + (event.reason ? ' · ' + event.reason : '')] : [event.index, `+${timeFormat.format(event.ms / 1000)} s`, event.ip, event.account, surfaceLabel[event.surface], 'HTTP 401'];
     for (const value of values) row.append(element('td', '', value));
     rows.append(row);
   }
@@ -233,7 +236,13 @@ function readEvent(event, options) {
       const mode = options.enforce ? 'IPS bật' : 'IPS tắt';
       const firstAlert = attempts.find((attempt) => attempt.campaigns.length);
       const alert = firstAlert ? ` · Cảnh báo ở lượt ${firstAlert.index} (+${timeFormat.format(event.alert_ms / 1000)} s)` : '';
-      setStatus(`Hoàn tất · ${mode}${alert}`, 'done');
+      let note = '';
+      if (options.scenario === 'gateway' && attempts.some(e => e.ip_alert)) {
+        note = ' · Bộ đếm IP cảnh báo nhầm';
+      } else if (options.scenario === 'workstations' && firstAlert) {
+        note = ' · Đồ thị yêu cầu TOTP nhầm';
+      }
+      setStatus(`Hoàn tất · ${mode}${alert}${note}`, 'done');
       break;
     }
   }
@@ -325,6 +334,10 @@ async function poll(version) {
     if (!response.ok) throw new Error();
     const data = await response.json();
     if (version !== generation) return;
+    const samples = data.events.filter(e => e.synthetic).length;
+    byId('live-info').textContent = samples
+      ? `Có ${samples} lượt sai từ log mẫu · Đăng nhập qua HTTP cục bộ`
+      : 'Cửa sổ 60 giây · Cập nhật mỗi giây';
     config.now = data.now;
     audit = data.events.map((e, i) => ({...e, index: i + 1}));
     attempts = data.failures;

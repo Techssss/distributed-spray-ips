@@ -7,7 +7,7 @@ python -B -m unittest discover -s tests -p test_lab_fixtures.py -v
 python -B -m fixtures.acceptance
 ```
 
-Báo cáo được ghi vào `results/lab-acceptance.json` khi mọi ca khớp với kỳ vọng. Chỉ sử dụng báo cáo sau khi lệnh kết thúc thành công. Dashboard vẫn dùng ba kịch bản ban đầu. Hai ca bổ sung dành riêng cho nghiệm thu.
+Báo cáo được ghi vào `results/lab-acceptance.json` khi mọi ca khớp với kỳ vọng. Chỉ sử dụng báo cáo sau khi lệnh kết thúc thành công. Dashboard và benchmark cùng sử dụng cả năm bộ dữ liệu.
 
 ## Dữ liệu và phép đo
 

@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock, Thread
 
+from fixtures.loader import parse_iso_ms
 from replay import PROBE_IP, TRACES, run_replay
 from server import TARGET, configured_lab, make_server
 
@@ -28,6 +29,21 @@ class Monitor:
     def record(self, event):
         fields = ('event', 'timestamp', 'account', 'ip', 'surface', 'reason', 'method')
         self.events.append({key: event[key] for key in fields if key in event})
+
+    def seed_demo(self, lab, scenario):
+        # Startup only. Align the last synthetic record to now and let all records age normally.
+        records = TRACES[scenario]
+        end = parse_iso_ms(records[-1]['timestamp'])
+        wall = time.time()
+        with lab.lock:
+            if lab.detector.failures or self.events:
+                raise ValueError('Demo requires an empty lab')
+            now = lab.detector.clock()
+            for row in records:
+                age = (end - parse_iso_ms(row['timestamp'])) / 1000
+                lab.detector.record_failure(row['ip'], row['account'], row['surface'], at=now - age)
+                self.events.append({**row, 'timestamp': wall - age, 'synthetic': True})
+            lab._check_campaigns()
 
     def snapshot(self, lab):
         with lab.lock:
@@ -131,7 +147,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Local IPS lab dashboard')
     parser.add_argument('--port', type=int, default=8080)
     parser.add_argument('--live-port', type=int, help='Start a local Web/API server with IPS enabled')
+    parser.add_argument('--demo-fixture', choices=tuple(TRACES), help='Seed labeled local demo events at startup')
     args = parser.parse_args()
+    if args.demo_fixture and args.live_port is None:
+        parser.error('--demo-fixture requires --live-port')
     monitor = Monitor()
     try:
         lab = configured_lab(True, monitor.record) if args.live_port is not None else None
@@ -140,6 +159,8 @@ if __name__ == '__main__':
     with make_dashboard(args.port, lab, monitor) as server:
         portal = make_server(lab, args.live_port) if lab else None
         if portal:
+            if args.demo_fixture:
+                monitor.seed_demo(lab, args.demo_fixture)
             server.live_port = portal.server_port
             Thread(target=portal.serve_forever, daemon=True).start()
             print(f'Web/API: http://127.0.0.1:{portal.server_port}', flush=True)

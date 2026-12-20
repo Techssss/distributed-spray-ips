@@ -1,4 +1,4 @@
-"""Build a static dashboard from the six synthetic replay runs."""
+"""Build a static dashboard from the ten synthetic replay runs."""
 import json
 from pathlib import Path
 from shutil import copyfile

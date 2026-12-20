@@ -53,11 +53,57 @@ class DashboardTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_seeded_demo_marks_samples_and_expires(self):
+        monitor = Monitor()
+        lab = Lab(password='only-for-local-tests', audit=monitor.record)
+        now = 100
+        lab.detector.clock = lambda: now
+        monitor.seed_demo(lab, 'spray')
+        snapshot = monitor.snapshot(lab)
+        self.assertEqual(sum(bool(e.get('synthetic')) for e in snapshot['events']), 21)
+        self.assertEqual(len(snapshot['campaigns']), 1)
+        with self.assertRaises(ValueError):
+            monitor.seed_demo(lab, 'control')
+        now += 60
+        self.assertFalse(monitor.snapshot(lab)['campaigns'])
+
+    def test_portal_contract_and_audit(self):
+        monitor = Monitor()
+        password = 'only-for-unit-tests'
+        lab = Lab(password=password, audit=monitor.record)
+        port = self.start(make_server(lab))
+        headers = {'Content-Type': 'application/json'}
+        for invalid in ('[]', '{"username":"a","username":"b","password":"c"}'):
+            self.assertEqual(self.request(port, '/api/login', invalid, headers)[0], 400)
+        self.assertEqual(self.request(port, '/web/login', 'username=a&username=b&password=c',
+                                      {'Content-Type': 'application/x-www-form-urlencoded'})[0], 400)
+        self.assertEqual(self.request(port, '/web/logout', '', {'Sec-Fetch-Site': 'cross-site'})[0], 403)
+        self.assertFalse(monitor.events)
+        creds = json.dumps({'username': TARGET, 'password': password})
+        status, body = self.request(port, '/api/login', creds, headers)
+        self.assertEqual(status, 200)
+        token = json.loads(body)['session_token']
+        auth = {'Authorization': 'Bearer ' + token}
+        status, body = self.request(port, '/api/me', headers=auth)
+        self.assertEqual(status, 200)
+        status, html = self.request(port, '/profile', headers=auth)
+        self.assertEqual(status, 200)
+        for value in json.loads(body)['profile'].values():
+            self.assertIn(value, html)
+        self.assertEqual(self.request(port, '/api/me')[0], 401)
+        audit = list(monitor.events)
+        self.assertEqual([e['event'] for e in audit[-3:]],
+                         ['profile_allowed', 'profile_allowed', 'profile_denied'])
+        self.assertEqual([e['surface'] for e in audit[-3:]], ['api', 'web', 'api'])
+        for value in (token, password):
+            self.assertNotIn(value, json.dumps(audit))
+
     def test_replay_only(self):
         port = self.start(make_dashboard())
         self.assertEqual(self.request(port, '/api/live')[0], 404)
         config = json.loads(self.request(port, '/api/config')[1])
-        self.assertEqual(config['attempts'], {'spray': 21, 'single': 6, 'control': 21})
+        self.assertEqual(config['attempts'], {'spray': 21, 'single': 6, 'control': 21,
+                                              'gateway': 6, 'workstations': 9})
 
     def test_shared_live_policy_and_isolated_replay(self):
         monitor = Monitor()

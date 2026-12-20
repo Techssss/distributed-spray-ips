@@ -6,9 +6,9 @@ Web và API ghi nhận các sự kiện xác thực về cùng bộ phát hiện
 
 ## Demo trên Render
 
-Chọn **New → Static Site** và kết nối nhánh `feature/render-demo`. Đặt Build Command là `python3 -B build_demo.py`, Publish Directory là `dist`. Hoặc dùng **New → Blueprint** với `render.yaml` trên cùng nhánh. Không cần đặt biến mật khẩu hay khóa TOTP.
+Chọn **New → Static Site** và kết nối nhánh `main`. Đặt Build Command là `python3 -B build_demo.py`, Publish Directory là `dist`. Hoặc dùng **New → Blueprint** với `render.yaml` trên cùng nhánh. Không cần đặt biến mật khẩu hay khóa TOTP.
 
-Render chỉ phục vụ các tệp tĩnh trong `dist`. Mỗi lần build, Python chạy ba bộ dữ liệu tổng hợp với IPS bật và tắt. Trình duyệt phát lại sáu kết quả đã tính sẵn. Không có đăng nhập thật hoặc nhật ký trực tiếp trên bản công khai.
+Render chỉ phục vụ các tệp tĩnh trong `dist`. Mỗi lần build, Python chạy năm bộ dữ liệu tổng hợp với IPS bật và tắt. Trình duyệt phát lại mười kết quả đã tính sẵn. Không có đăng nhập thật hoặc nhật ký trực tiếp trên bản công khai.
 
 Để xem trước trên máy, chạy `python -B build_demo.py` rồi `python -m http.server 8090 --bind 127.0.0.1 --directory dist` và mở [bản xem trước](http://127.0.0.1:8090).
 
@@ -34,6 +34,28 @@ Mở [dashboard](http://127.0.0.1:8080), chọn **Trực tiếp** rồi **Mở c
 
 **Log mẫu** dùng một Lab riêng mỗi lần phát lại. Công tắc IPS chỉ tác động lên bản phát lại. Số lượt đăng nhập ở đây gồm các dòng JSONL và hai lần kiểm tra chính sách từ Web và API. Biểu đồ lượt sai và bảng bên dưới chỉ đếm các dòng JSONL. Một máy dùng loopback chỉ tạo một IP nguồn, nên dùng log mẫu để trình bày cụm nhiều IP. Bản Docker hiện chỉ chạy cổng Web/API độc lập.
 
+## Demo đăng nhập có TOTP trên trình duyệt
+
+Đặt mật khẩu và khóa Authenticator theo mục bên dưới trước khi bật máy chủ. Dừng tiến trình dashboard cũ nếu đang chiếm cổng. Chạy từ thư mục repo trên máy có Python 3.11 trở lên, không cần cài thêm thư viện.
+
+```powershell
+python -B dashboard.py --port 8080 --live-port 8000 --demo-fixture spray
+```
+
+1. Mở [dashboard](http://127.0.0.1:8080) ngay sau khi máy chủ sẵn sàng. Tab Trực tiếp ghi rõ số lượt sai từ log mẫu. Chỉ tùy chọn khởi động này nạp trước log vào bộ phát hiện của cổng đăng nhập.
+2. Bấm **Mở cổng đăng nhập** và dùng `user01` với mật khẩu lab trong vòng 50 giây đầu. Log được đặt theo khoảng cách thời gian của file và tự rời cửa sổ 60 giây. Nếu cụm đã biến mất, dừng bằng Ctrl+C rồi khởi động lại.
+3. Khi biểu mẫu TOTP hiện ra, mở [hồ sơ](http://127.0.0.1:8000/profile) trong tab khác của cùng trình duyệt và kiểm tra bị từ chối. Dùng cửa sổ riêng tư mới để tránh phiên cũ.
+4. Nhập mã hợp lệ, xem hồ sơ `HS-01-06`, đăng xuất rồi mở lại hồ sơ. Đối chiếu các sự kiện trên dashboard. Chỉ các thao tác đăng nhập, xác minh, mở hồ sơ và đăng xuất vừa thực hiện là yêu cầu HTTP của người dùng.
+5. Chạy lại với `--demo-fixture control` để đối chiếu. Các giá trị hỗ trợ gồm `spray`, `control`, `single`, `gateway` và `workstations`. Bỏ tùy chọn này để bắt đầu với nhật ký trống.
+
+## Hợp đồng Web/API của cổng hồ sơ
+
+- `GET /healthz` trả trạng thái máy chủ. `GET /` mở biểu mẫu Web. Trình duyệt gửi form đến `/web/login` và `/web/otp`.
+- `POST /api/login` nhận đúng hai trường JSON `username`, `password`. Đăng nhập đúng trả 200 kèm token hoặc 202 kèm yêu cầu xác minh. Đầu vào sai cấu trúc trả 400, sai định dạng nội dung trả 415. Các trường lặp bị từ chối.
+- `GET /api/me` dùng Bearer token. Sau khi xác thực, trường `profile` gồm `record_id`, `department`, `document` và có cùng nội dung mẫu với `/profile`. Truy cập thiếu phiên trả 401.
+- `profile_allowed` và `profile_denied` ghi quyết định mở hồ sơ, kênh và IP kết nối. Không lưu token, mật khẩu hoặc mã TOTP. Khi chạy riêng, server in nhật ký JSON ra terminal. Khi chạy cùng dashboard, nhật ký nằm trong bộ nhớ của tiến trình.
+- Bản lab sử dụng HTTP cục bộ. Không đưa máy chủ hồ sơ hoặc nhật ký trực tiếp ra Internet. Có thể chạy lại trên Linux bằng `python3` thay cho `python` và dùng `export` để đặt biến môi trường tại máy đó.
+
 ## Cách đọc cảnh báo
 
 Hai IP được nối trong đồ thị chiếu nếu cùng nhắm ít nhất hai tài khoản phân biệt. Một thành phần liên thông phải có ít nhất ba IP và ba tài khoản được ít nhất hai IP trong cụm cùng nhắm tới. Chỉ các tài khoản đó cần TOTP khi đăng nhập đúng mật khẩu. Hai bộ đếm ngưỡng 5 dùng để đối chiếu.
@@ -45,6 +67,8 @@ Hai IP được nối trong đồ thị chiếu nếu cùng nhắm ít nhất ha
 | distributed_spray | 21 | Không / Không | Lượt 8, +1,75 giây mô phỏng | 401 |
 | control_disjoint | 21 | Không / Không | Không phát hiện cụm | 200 |
 | single_source | 6 | Có / Có | Không phát hiện cụm | 200 |
+| shared_gateway | 6 | Có / Không | Không phát hiện cụm | 200 |
+| shared_workstations | 9 | Không / Không | Báo nhầm ở lượt 8, +7 giây | 401 |
 
 ## Chạy riêng Web/API
 
@@ -91,7 +115,7 @@ python -B -m unittest discover -s tests -v
 python -B benchmark.py
 ```
 
-Các bài kiểm thử HTTP xác nhận Web/API cùng yêu cầu TOTP, `/profile` trả `401` trước khi có phiên, mã sai bị từ chối và mã đúng mở được hồ sơ. Benchmark xuất JSON cho cùng ba bộ log ở hai chế độ IPS. Bộ đếm IP/tài khoản chỉ cung cấp kết quả đối chiếu. Trường `simulated_alert_ms` đo trên đồng hồ của bộ dữ liệu. Nhóm cần ghi độ trễ thực và tỷ lệ báo nhầm từ một tập đánh giá riêng.
+Các bài kiểm thử HTTP xác nhận Web/API cùng yêu cầu TOTP, `/profile` trả `401` trước khi có phiên, mã sai bị từ chối và mã đúng mở được hồ sơ. Benchmark xuất JSON cho cùng năm bộ log ở hai chế độ IPS. Bộ đếm IP/tài khoản chỉ cung cấp kết quả đối chiếu. Trường `simulated_alert_ms` đo trên đồng hồ của bộ dữ liệu. Nhóm cần ghi độ trễ thực và tỷ lệ báo nhầm từ một tập đánh giá riêng.
 
 ## Phân công và tích hợp
 

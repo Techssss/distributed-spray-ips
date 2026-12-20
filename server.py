@@ -16,7 +16,7 @@ from threading import Lock
 from urllib.parse import parse_qs
 
 from detector import SprayDetector
-from portal import page, UI
+from portal import page, sample_profile, UI
 
 
 TARGET = 'user01'
@@ -176,11 +176,15 @@ class Lab:
                 del self.sessions[token]
                 self._emit('session_expired', account=username)
 
-    def session_account(self, token):
+    def session_account(self, token, *, ip=None, surface=None):
         with self.lock:
             self._expire_tokens(time.monotonic())
             session = self.sessions.get(token)
-            return session[0] if session else None
+            account = session[0] if session else None
+            if surface:
+                self._emit('profile_allowed' if account else 'profile_denied',
+                           ip=ip, account=account, surface=surface)
+            return account
 
     def end_session(self, token):
         with self.lock:
@@ -188,6 +192,13 @@ class Lab:
             session = self.sessions.pop(token, None)
             if session:
                 self._emit('session_revoked', account=session[0])
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('duplicate fields')
+    return fields
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -208,15 +219,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200, (UI / self.path[1:]).read_bytes(), 'text/css; charset=utf-8')
         if self.path in ('/profile', '/api/me'):
             token = self.session_token(allow_cookie=self.path == '/profile')
-            account = self.server.lab.session_account(token)
+            account = self.server.lab.session_account(
+                token, ip=self.client_address[0], surface='web' if self.path == '/profile' else 'api'
+            )
             if self.path == '/profile':
                 return self.html(200, 'profile', account=account) if account else self.html(401, 'denied')
             if account is None:
                 return self.reply(401, {'status': 'unauthenticated'})
-            return self.reply(200, {'status': 'authenticated', 'account': account})
+            return self.reply(200, {'status': 'authenticated', 'account': account,
+                                    'profile': sample_profile(account)})
         self.reply(404, {'status': 'not_found'})
 
     def do_POST(self):
+        if self.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site'):
+            return self.reply(403, {'status': 'cross_origin_denied'})
         if self.path == '/api/logout':
             self.server.lab.end_session(self.session_token())
             return self.reply(200, {'status': 'logged_out'})
@@ -237,13 +253,17 @@ class Handler(BaseHTTPRequestHandler):
             body = self.rfile.read(length).decode('utf-8')
             content_type = self.headers.get_content_type()
             if web_form and content_type == 'application/x-www-form-urlencoded':
-                fields = {key: values[0] for key, values in parse_qs(body, max_num_fields=8).items()}
+                parsed = parse_qs(body, max_num_fields=8, keep_blank_values=True)
+                if any(len(values) != 1 for values in parsed.values()):
+                    raise ValueError('duplicate fields')
+                fields = {key: values[0] for key, values in parsed.items()}
             elif not web_form and content_type == 'application/json':
-                fields = json.loads(body)
+                fields = json.loads(body, object_pairs_hook=unique_fields)
             else:
                 return self.reply(415, {'status': 'unsupported_content_type'})
-            if not isinstance(fields, dict):
-                raise ValueError('expected an object')
+            expected = {'username', 'password'} if surface else {'challenge_id', 'code'}
+            if not isinstance(fields, dict) or set(fields) != expected:
+                raise ValueError('unexpected fields')
         except (ValueError, TimeoutError, RecursionError):
             return self.reply(400, {'status': 'invalid_request'})
 
