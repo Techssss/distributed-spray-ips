@@ -4,6 +4,14 @@
 
 Web và API ghi nhận các sự kiện xác thực về cùng bộ phát hiện. Đồ thị nối IP với tài khoản đăng nhập sai, tìm nhóm IP có mục tiêu trùng nhau và đánh dấu những tài khoản trong cụm. Khi IPS bật và mật khẩu đúng cho tài khoản bị đánh dấu, hệ thống yêu cầu TOTP trước khi cấp phiên. Trang Hồ sơ nội bộ dùng dữ liệu mẫu.
 
+## Demo trên Render
+
+Chọn **New → Static Site** và kết nối nhánh `feature/render-demo`. Đặt Build Command là `python3 -B build_demo.py`, Publish Directory là `dist`. Hoặc dùng **New → Blueprint** với `render.yaml` trên cùng nhánh. Không cần đặt biến mật khẩu hay khóa TOTP.
+
+Render chỉ phục vụ các tệp tĩnh trong `dist`. Mỗi lần build, Python chạy ba bộ dữ liệu tổng hợp với IPS bật và tắt. Trình duyệt phát lại sáu kết quả đã tính sẵn. Không có đăng nhập thật hoặc nhật ký trực tiếp trên bản công khai.
+
+Để xem trước trên máy, chạy `python -B build_demo.py` rồi `python -m http.server 8090 --bind 127.0.0.1 --directory dist` và mở [bản xem trước](http://127.0.0.1:8090).
+
 ## Chạy bản nền
 
 Cần Python 3.11 trở lên. Chạy các lệnh từ thư mục repo. Dashboard dùng log tổng hợp có nhãn, với IP và thời gian mô phỏng. Kết quả xác thực trong dashboard đến từ cùng logic cấp phiên mà Web/API sử dụng.

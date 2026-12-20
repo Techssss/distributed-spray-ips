@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: ips-lab-nhom-6
+    runtime: static
+    branch: feature/render-demo
+    buildCommand: python3 -B build_demo.py
+    staticPublishPath: ./dist
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
