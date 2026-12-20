@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -14,20 +15,45 @@ FIXTURES_DIR = Path(__file__).resolve().parent
 ALLOWED_RECORD_KEYS = {"event", "timestamp", "ip", "account", "surface"}
 
 
-def _parse_iso_ms(ts: str) -> int:
+def parse_iso_ms(ts: str) -> int:
     dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    return int(dt.timestamp() * 1000)
+    if dt.tzinfo is None:
+        raise ValueError("Timestamp must include timezone")
+    return round(dt.timestamp() * 1000)
 
 
 def load_fixture(name: str) -> list[dict[str, Any]]:
     """Load a .jsonl fixture by scenario name (without extension)."""
+    if not re.fullmatch(r"[a-z0-9_]+", name):
+        raise ValueError("Invalid fixture name")
     path = FIXTURES_DIR / f"{name}.jsonl"
-    records: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
+    return parse_records(path.read_text(encoding="utf-8"))
+
+
+def parse_records(text: str) -> list[dict[str, Any]]:
+    records = []
+    previous = None
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
             continue
-        records.append(json.loads(line))
+        try:
+            row = json.loads(line)
+            if (not isinstance(row, dict) or row.keys() != ALLOWED_RECORD_KEYS
+                    or not all(isinstance(value, str) for value in row.values())
+                    or row["event"] != "login_failed" or row["surface"] not in ("web", "api")
+                    or not re.fullmatch(r"user0[1-7]", row["account"])
+                    or not re.fullmatch(r"192[.]0[.]2[.][1-9][0-9]{0,2}", row["ip"])
+                    or int(row["ip"].split(".")[-1]) > 254):
+                raise ValueError
+            current = parse_iso_ms(row["timestamp"])
+            if previous is not None and current < previous:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"Invalid synthetic event at line {number}") from None
+        previous = current
+        records.append(row)
+    if not records:
+        raise ValueError("Empty fixture")
     return records
 
 
@@ -40,10 +66,8 @@ def load_expected_outcomes() -> dict[str, Any]:
 def replay_fixture(name: str, *, window: int = 60, threshold: int = 5) -> dict[str, Any]:
     """Replay a labeled fixture through SprayDetector and summarize signals."""
     records = load_fixture(name)
-    if not records:
-        raise ValueError(f"Fixture '{name}' is empty")
 
-    base_ms = _parse_iso_ms(records[0]["timestamp"])
+    base_ms = parse_iso_ms(records[0]["timestamp"])
     current_ms = 0
     detector = SprayDetector(window=window, threshold=threshold, clock=lambda: current_ms / 1000.0)
 
@@ -54,7 +78,7 @@ def replay_fixture(name: str, *, window: int = 60, threshold: int = 5) -> dict[s
     latest_signals: dict[str, Any] = {}
 
     for idx, rec in enumerate(records, 1):
-        current_ms = _parse_iso_ms(rec["timestamp"]) - base_ms
+        current_ms = parse_iso_ms(rec["timestamp"]) - base_ms
         detector.record_failure(rec["ip"], rec["account"], rec["surface"])
         latest_signals = detector.signals()
         if latest_signals["ip_threshold"]:
@@ -83,6 +107,6 @@ def replay_fixture(name: str, *, window: int = 60, threshold: int = 5) -> dict[s
 if __name__ == "__main__":
     summary = {
         name: replay_fixture(name)
-        for name in ("single_source", "distributed_spray", "control_disjoint")
+        for name in load_expected_outcomes()
     }
     print(json.dumps(summary, indent=2, ensure_ascii=False))

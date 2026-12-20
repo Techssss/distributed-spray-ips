@@ -1,6 +1,6 @@
 import json
 
-from replay import TRACES, run_replay
+from replay import FIXTURE_NAMES, TRACES, run_replay
 
 
 def summarize(scenario, enforce):
@@ -9,6 +9,9 @@ def summarize(scenario, enforce):
     first_alert = next((event['index'] for event in failures if event['campaigns']), None)
     return {
         'scenario': scenario,
+        'fixture': FIXTURE_NAMES[scenario],
+        'peak_risk_score': max((c['risk_score'] for e in failures for c in e['campaigns']), default=None),
+        'profile_after_otp': next((e['status'] for e in events if e.get('after_otp')), None),
         'ips_enabled': enforce,
         'failures': len(failures),
         'ip_alert': any(event['ip_alert'] for event in failures),

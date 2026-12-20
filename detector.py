@@ -17,6 +17,9 @@ class Campaign:
     sources: tuple[str, ...]
     targets: tuple[str, ...]
     surfaces: tuple[str, ...]
+    linked_pairs: int
+    risk_score: int
+    reason: str
 
 
 class SprayDetector:
@@ -26,8 +29,8 @@ class SprayDetector:
         self.clock = clock
         self.failures = deque(maxlen=512)
 
-    def record_failure(self, ip, account, surface):
-        self.failures.append(Failure(ip, account, surface, self.clock()))
+    def record_failure(self, ip, account, surface, *, at=None):
+        self.failures.append(Failure(ip, account, surface, self.clock() if at is None else at))
 
     def signals(self):
         cutoff = self.clock() - self.window
@@ -86,5 +89,12 @@ class SprayDetector:
                 event.surface for event in self.failures
                 if event.ip in component and event.account in targets
             }
-            campaigns.append(Campaign(tuple(sorted(component)), tuple(sorted(targets)), tuple(sorted(surfaces))))
+            pairs = sum(len(neighbors[ip]) for ip in component) // 2
+            # Bounded, illustrative ranking. Only graph membership gates TOTP.
+            score = (min(40, 8 * len(component)) + min(40, 8 * len(targets))
+                     + min(10, 2 * pairs) + (10 if len(surfaces) > 1 else 0))
+            reason = (f'{len(component)} IP tạo thành một cụm với {pairs} cặp IP cùng nhắm '
+                      f'ít nhất 2 tài khoản mỗi cặp. Có {len(targets)} tài khoản bị nhiều IP nhắm tới.')
+            campaigns.append(Campaign(tuple(sorted(component)), tuple(sorted(targets)),
+                                      tuple(sorted(surfaces)), pairs, score, reason))
         return campaigns

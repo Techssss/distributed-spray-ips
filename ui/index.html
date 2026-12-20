@@ -22,10 +22,18 @@
 
   <main class="shell">
     <section class="intro" aria-labelledby="page-title">
-      <h1 id="page-title">Password spraying phân tán</h1>
-      <p>Phát lại log xác thực tổng hợp để so sánh bộ đếm với đồ thị và kiểm tra chính sách cấp phiên.</p>
+      <h1 id="page-title">Giám sát đăng nhập</h1>
+      <div class="modes" aria-label="Nguồn dữ liệu">
+        <button id="sample" aria-pressed="true">Log mẫu</button>
+        <button id="live" aria-pressed="false">Trực tiếp</button>
+      </div>
     </section>
 
+    <div class="livebar" id="livebar" hidden>
+      <strong>Web + API · IPS bật</strong>
+      <span id="live-info"></span>
+      <a id="portal-link" target="_blank" rel="noopener">Mở cổng đăng nhập ↗</a>
+    </div>
     <form class="controls" id="controls">
       <div class="scenario-control">
         <label for="scenario">Kịch bản</label>
@@ -33,6 +41,8 @@
           <option value="spray">Spray phân tán</option>
           <option value="control">Đối chứng ít trùng mục tiêu</option>
           <option value="single">Đoán mật khẩu từ một IP</option>
+          <option value="gateway">Người dùng chung IP</option>
+          <option value="workstations">Máy tính dùng chung</option>
         </select>
       </div>
       <p id="scenario-description" class="scenario-description">7 IP chia lượt thử qua Web và API. Mỗi IP và mỗi tài khoản có 3 lượt sai.</p>
@@ -51,6 +61,14 @@
       <span class="state-dot"></span><span id="status-text">Đang kết nối với lab…</span>
     </div>
 
+    <section class="metrics" aria-label="Tổng quan">
+      <div><span>Tổng đăng nhập</span><strong id="total">0</strong></div>
+      <div><span>Đăng nhập sai</span><strong id="failed">0</strong></div>
+      <div><span>Cụm cảnh báo</span><strong id="clusters">0</strong></div>
+      <div><span>Tài khoản rủi ro</span><strong id="at-risk">0</strong></div>
+      <div><span>Yêu cầu TOTP</span><strong id="mfa">0</strong></div>
+      <div class="history"><span id="traffic-label">Lượt đăng nhập</span><div id="traffic"></div></div>
+    </section>
     <div class="workbench">
       <section class="graph-panel" aria-labelledby="graph-title">
         <div class="graph-heading">
@@ -85,24 +103,26 @@
           <div><dt>Đếm theo tài khoản <small>Ngưỡng 5</small></dt><dd id="account-result" class="signal">Chờ chạy</dd></div>
           <div><dt>Đồ thị <small>Web + API</small></dt><dd id="graph-result" class="signal">Chờ chạy</dd></div>
         </dl>
-        <div class="session-heading">
+        <div class="session-heading" id="probe">
           <h3>Thử đăng nhập từ IP mới</h3>
           <p>Kiểm tra chính sách cấp phiên cho <code id="probe-account">user01</code> từ IP mẫu <code id="probe-ip">192.0.2.50</code>.</p>
         </div>
+        <div class="session-heading" id="recent" hidden><h3>Quyết định gần đây</h3></div>
         <ul class="session-list" id="session-list"><li class="session-empty">Kết quả Web, API và TOTP sẽ hiện ở đây.</li></ul>
       </aside>
     </div>
 
+    <section id="details" aria-label="Phân tích cụm"></section>
     <section class="activity" id="nhat-ky" aria-labelledby="activity-title">
-      <div class="activity-heading"><h2 id="activity-title">Nhật ký đăng nhập</h2><span id="event-count">0 lượt sai</span></div>
+      <div class="activity-heading"><h2 id="activity-title">Nhật ký xác thực</h2><span id="event-count">0 lượt sai</span></div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th scope="col">Lượt</th><th scope="col">Thời gian</th><th scope="col">IP nguồn</th><th scope="col">Tài khoản</th><th scope="col">Luồng</th><th scope="col">Kết quả</th></tr></thead>
+          <thead><tr><th scope="col">Lượt</th><th scope="col">Thời gian</th><th scope="col">IP nguồn</th><th scope="col">Tài khoản</th><th scope="col">Luồng</th><th scope="col">Sự kiện</th></tr></thead>
           <tbody id="events"><tr><td colspan="6" class="empty-row">Chưa có lượt đăng nhập nào.</td></tr></tbody>
         </table>
       </div>
     </section>
   </main>
-  <footer class="shell footer">Log tổng hợp · Thời gian mô phỏng · Nhóm 6</footer>
+  <footer id="footer" class="shell footer">Log tổng hợp · Thời gian mô phỏng · Nhóm 6</footer>
 </body>
 </html>

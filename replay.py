@@ -2,29 +2,19 @@ import secrets
 import time
 from dataclasses import asdict
 
+from fixtures.loader import load_fixture, parse_iso_ms
 from server import Lab, TARGET, totp_code
 
 
-# RFC 5737 addresses for documentation and synthetic logs.
-SOURCES = [f'192.0.2.{index}' for index in range(10, 17)]
-ACCOUNTS = [f'user{index:02}' for index in range(1, 8)]
-PROBE_IP = '192.0.2.50'
-INTERVAL_MS = 250
-
-
-def make_trace(offsets):
-    return [
-        (ip, ACCOUNTS[(index + offset) % len(ACCOUNTS)], 'web' if (index + slot) % 2 == 0 else 'api')
-        for index, ip in enumerate(SOURCES)
-        for slot, offset in enumerate(offsets)
-    ]
-
-
-TRACES = {
-    'spray': make_trace((0, 1, 2)),
-    'control': make_trace((0, 1, 3)),
-    'single': [(SOURCES[0], TARGET, 'api')] * 5,
+FIXTURE_NAMES = {
+    'spray': 'distributed_spray',
+    'control': 'control_disjoint',
+    'single': 'single_source',
+    'gateway': 'shared_gateway',
+    'workstations': 'shared_workstations',
 }
+TRACES = {key: load_fixture(name) for key, name in FIXTURE_NAMES.items()}
+PROBE_IP = '192.0.2.50'
 
 
 def run_replay(scenario, enforce):
@@ -34,8 +24,11 @@ def run_replay(scenario, enforce):
     elapsed_ms = 0
     lab.detector.clock = lambda: elapsed_ms / 1000
     first_alert = None
-    for index, (ip, account, surface) in enumerate(TRACES[scenario], 1):
-        elapsed_ms = (index - 1) * INTERVAL_MS
+    trace = TRACES[scenario]
+    start = parse_iso_ms(trace[0]['timestamp'])
+    for index, record in enumerate(trace, 1):
+        ip, account, surface = record['ip'], record['account'], record['surface']
+        elapsed_ms = parse_iso_ms(record['timestamp']) - start
         lab.detector.record_failure(ip, account, surface)
         signals = lab.detector.signals()
         campaigns = signals['campaigns'] if enforce else []
